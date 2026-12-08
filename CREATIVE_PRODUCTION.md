@@ -32,3 +32,6 @@ For app adverts, read the toolkit's APP-ADVERT-STANDARD.md and SLS-ADVERT-POSTMO
 
 ## Continuous improvement
 When a new production is accepted, or a method materially fails, record the date, specific cut and approval status, source project, reproducible method, tool/version, what worked, what failed, correction, remaining limits and reuse conditions in the private toolkit. Update the local inventory only on evidence, distinguishing downloaded, installed, connected, launch-tested and export-tested. Do not silently upgrade working dependencies or interrupt other agents. Retain rejected work as lessons, not approved references. Escalate genuine brand/standard changes to the canonical guides with owner direction. Preserve private materials; never publish or spend merely because a tool or precedent exists.
+
+## December AI intake — generated vector artwork
+For AI-035, the optional [offline generated SVG preflight](tools/PRN_SVG_PREFLIGHT.md) is a conservative first gate before isolated render and visual review. It is not a model installation, creative approval or permission to publish. The official PRN logo and authentic source imagery rules remain binding.

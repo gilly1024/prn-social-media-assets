@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Conservative offline preflight for generated, illustrative SVG graphics."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import re
+import stat
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+VERSION = "1.0"
+MAX_BYTES = 1_048_576
+MAX_NODES = 2048
+MAX_DEPTH = 32
+MAX_ATTRIBUTE = 65_536
+MAX_CANVAS = 4096
+NS = "{http://www.w3.org/2000/svg}"
+SHAPES = {
+    "svg": {"width", "height", "viewBox"},
+    "g": set(),
+    "path": {"d"},
+    "rect": {"x", "y", "width", "height", "rx", "ry"},
+    "circle": {"cx", "cy", "r"},
+    "ellipse": {"cx", "cy", "rx", "ry"},
+    "line": {"x1", "x2", "y1", "y2"},
+    "polyline": {"points"},
+    "polygon": {"points"},
+    "title": set(),
+    "desc": set(),
+}
+PAINT = {"fill", "stroke", "stroke-width", "opacity", "fill-opacity",
+         "stroke-opacity", "fill-rule", "stroke-linecap", "stroke-linejoin"}
+NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+COLOR = re.compile(r"(?:#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|[A-Za-z]{1,24})")
+PATH_CHARS = re.compile(r"[MmZzLlHhVvCcSsQqTtAaEe0-9.,+ \t\r\n-]+")
+POINT_CHARS = re.compile(r"[Ee0-9.,+ \t\r\n-]+")
+DECL = re.compile(r'^<\?xml\s+version=["\x27]1\.0["\x27](?:\s+encoding=["\x27](?:UTF-8|utf-8)["\x27])?\s*\?>')
+
+
+def reject(message: str):
+    raise ValueError(message)
+
+
+def numbers(value: str, *, limit: float = 100_000) -> list[float]:
+    found = NUMBER.findall(value)
+    if not found:
+        reject("number required")
+    result = []
+    for token in found:
+        if len(token) > 40:
+            reject("numeric token too long")
+        n = float(token)
+        if not math.isfinite(n) or abs(n) > limit:
+            reject("numeric bound exceeded")
+        result.append(n)
+    return result
+
+
+def single(value: str, *, limit=100_000) -> float:
+    if not NUMBER.fullmatch(value):
+        reject("plain numeric attribute required")
+    return numbers(value, limit=limit)[0]
+
+
+def attribute(name: str, value: str):
+    if not value or len(value) > MAX_ATTRIBUTE:
+        reject("attribute size bound")
+    if name in {"fill", "stroke"}:
+        if not COLOR.fullmatch(value):
+            reject("only simple inline colours, no references")
+    elif name in {"fill-rule", "stroke-linecap", "stroke-linejoin"}:
+        allowed = {"fill-rule": {"nonzero", "evenodd"},
+                   "stroke-linecap": {"butt", "round", "square"},
+                   "stroke-linejoin": {"miter", "round", "bevel"}}
+        if value not in allowed[name]:
+            reject("unsupported paint option")
+    elif name in {"opacity", "fill-opacity", "stroke-opacity"}:
+        if not 0 <= single(value, limit=1) <= 1:
+            reject("opacity outside range")
+    elif name in {"d", "points"}:
+        alphabet = PATH_CHARS if name == "d" else POINT_CHARS
+        if not alphabet.fullmatch(value):
+            reject("unsupported geometry syntax")
+        values = numbers(value)
+        if len(values) > 8192:
+            reject("geometry too complex")
+        if name == "points" and len(values) % 2:
+            reject("unpaired point coordinates")
+    elif name == "viewBox":
+        if not POINT_CHARS.fullmatch(value):
+            reject("unsupported viewBox syntax")
+        v = numbers(value)
+        if len(v) != 4 or not (0 < v[2] <= MAX_CANVAS and 0 < v[3] <= MAX_CANVAS):
+            reject("viewBox outside bounded canvas")
+    else:
+        n = single(value)
+        if name in {"width", "height", "rx", "ry", "r", "stroke-width"} and n < 0:
+            reject("negative size")
+
+
+def validate(raw: bytes, *, rights_cleared: bool) -> dict:
+    """Validate a deliberately small geometry-only profile, not visual quality."""
+    if rights_cleared is not True:
+        raise PermissionError("explicit source/illustration rights required")
+    if not 0 < len(raw) <= MAX_BYTES:
+        reject("SVG size bound")
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ValueError("UTF-8 SVG required") from exc
+    body = DECL.sub("", text, count=1)
+    if "<!" in body or "<?" in body:
+        reject("DTD, entity declarations and processing instructions forbidden")
+    try:
+        root = ET.fromstring(body)
+    except ET.ParseError as exc:
+        raise ValueError("invalid XML") from exc
+    if root.tag != NS + "svg":
+        reject("SVG namespace/root required")
+    if "viewBox" not in root.attrib and not {"width", "height"} <= root.attrib.keys():
+        reject("explicit bounded canvas required")
+    for dim in ("width", "height"):
+        if dim in root.attrib and not 0 < single(root.attrib[dim], limit=MAX_CANVAS) <= MAX_CANVAS:
+            reject("canvas size outside bound")
+    count = 0
+    stack = [(root, 1)]
+    while stack:
+        node, depth = stack.pop()
+        count += 1
+        if count > MAX_NODES or depth > MAX_DEPTH:
+            reject("SVG complexity bound")
+        if not node.tag.startswith(NS):
+            reject("foreign namespace forbidden")
+        tag = node.tag[len(NS):]
+        if tag not in SHAPES or (tag == "svg" and node is not root):
+            reject("unsupported SVG element")
+        allowed = SHAPES[tag] | (PAINT if tag not in {"title", "desc"} else set())
+        for name, value in node.attrib.items():
+            if name not in allowed:
+                reject("unsupported attribute: " + name[:80])
+            attribute(name, value)
+        if tag in {"title", "desc"}:
+            if len(node) or len(node.text or "") > 1024:
+                reject("unsupported metadata content")
+        elif (node.text or "").strip():
+            reject("only geometry and metadata supported")
+        if (node.tail or "").strip():
+            reject("unexpected XML text")
+        stack.extend((child, depth + 1) for child in node)
+    return {"version": VERSION, "decision": "PASS_GEOMETRY_PREFLIGHT_ONLY",
+            "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw),
+            "nodes": count, "rights_self_declared": True, "render_tested": False,
+            "visual_qa": False, "ready_to_publish": False}
+
+
+def read_bounded(path: Path, workspace: Path) -> bytes:
+    """Use an exclusively owned workspace; this is not a hostile-host sandbox."""
+    root = workspace.expanduser().resolve(strict=True)
+    path = path.expanduser()
+    if path.is_symlink() or not path.resolve(strict=True).is_relative_to(root):
+        reject("SVG must be inside authorised workspace, no linked source")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or not 0 < st.st_size <= MAX_BYTES:
+            reject("regular bounded source required")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            return stream.read(MAX_BYTES + 1)
+    finally:
+        os.close(fd)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--workspace", required=True, type=Path)
+    p.add_argument("--svg", required=True, type=Path)
+    p.add_argument("--rights-cleared", action="store_true")
+    a = p.parse_args(argv)
+    try:
+        result = validate(read_bounded(a.svg, a.workspace), rights_cleared=a.rights_cleared)
+    except (OSError, ValueError, PermissionError) as exc:
+        print(json.dumps({"decision": "REJECT", "reason": str(exc), "ready_to_publish": False}))
+        return 2
+    print(json.dumps(result))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
