@@ -1,0 +1,67 @@
+import tempfile
+import unittest
+from pathlib import Path
+from tools.prn_svg_preflight import validate, read_bounded, MAX_BYTES
+
+def svg(content, attrs='width="320" height="240"'):
+    return ('<svg xmlns="http://www.w3.org/2000/svg" '+attrs+'>'+content+'</svg>').encode()
+
+class SVGPreflight(unittest.TestCase):
+    def check(self, raw):
+        return validate(raw, rights_cleared=True)
+
+    def test_basic_editable_graphic(self):
+        r=self.check(svg('<g fill="#e37222"><rect x="0" y="0" width="300" height="200"/><path d="M 1 2 L 100 20 Z"/><circle cx="30" cy="30" r="5"/></g>'))
+        self.assertEqual(r["decision"],"PASS_GEOMETRY_PREFLIGHT_ONLY")
+        self.assertFalse(r["ready_to_publish"])
+        self.assertFalse(r["render_tested"])
+
+    def test_xml_declaration_and_viewbox(self):
+        self.check(b'<?xml version="1.0" encoding="UTF-8"?>'+svg('<title>Test</title>', 'viewBox="0 0 320 240"'))
+
+    def test_rights_required(self):
+        with self.assertRaises(PermissionError):
+            validate(svg('<rect/>'),rights_cleared=False)
+
+    def test_dangerous_active_or_external_content(self):
+        for item in ['<script>bad()</script>','<image href="https://example.test/a.png"/>',
+                     '<use href="#x"/>','<foreignObject/>','<rect onload="bad()"/>',
+                     '<rect style="fill:url(https://example.test/a)"/>',
+                     '<rect fill="url(file:///private/foo)"/>','<rect xml:base="https://example.test"/>',
+                     '<g xmlns="https://example.test"/>','<filter/>','<animate/>']:
+            with self.subTest(item=item), self.assertRaises(ValueError):
+                self.check(svg(item))
+
+    def test_dtd_processing_instruction_and_non_utf8(self):
+        for item in [b'<!DOCTYPE svg [<!ENTITY test "x">]>'+svg('<title>&test;</title>'),
+                     b'<?xml-stylesheet href="https://example.test/a.css"?>'+svg('<rect/>'),
+                     svg('<rect/>')+b'\xff']:
+            with self.subTest(item=item), self.assertRaises(ValueError):
+                self.check(item)
+
+    def test_complexity_and_bounds(self):
+        for item in [b'x'*(MAX_BYTES+1), svg('<g>'*35+'</g>'*35),
+                     svg('<rect/>'*2050), svg('<rect/>','width="4097" height="1"'),
+                     svg('<rect/>','viewBox="0 0 1e99 1"'),
+                     svg('<path d="M 1e999 0"/>'), svg('<path d="M 1 2 '+('L 1 2 '*5000)+'"/>')]:
+            with self.subTest(length=len(item)), self.assertRaises(ValueError):
+                self.check(item)
+
+    def test_malformed_svg(self):
+        for item in [b'<svg/>',svg('<rect>bad</rect>'),svg('<rect opacity="2"/>'),
+                     svg('<rect width="-3"/>'), svg('<path d="https://example.test"/>'),
+                     svg('<rect/>','width="0" height="1"')]:
+            with self.subTest(item=item), self.assertRaises(ValueError):
+                self.check(item)
+
+    def test_read_bounded_and_no_source_mutation(self):
+        raw=svg('<rect/>')
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            p=root/'safe.svg'; p.write_bytes(raw)
+            self.assertEqual(read_bounded(p,root),raw)
+            link=root/'link.svg'; link.symlink_to(p)
+            with self.assertRaises(ValueError):
+                read_bounded(link,root)
+            self.check(read_bounded(p,root))
+            self.assertEqual(p.read_bytes(),raw)
