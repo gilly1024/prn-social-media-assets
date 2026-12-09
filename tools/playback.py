@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import math
+from fractions import Fraction
 from pathlib import Path
 import subprocess
 
@@ -45,6 +46,29 @@ def faststart(path):
                 mdat = True
             f.seek(start + size)
     return moov and mdat
+
+
+def decoded_cadence(inp, stream):
+    """Check actual decoded PTS, not just average/nominal frame-rate metadata."""
+    try:
+        tick = Fraction(stream['time_base'])
+        period = Fraction(1, 30) / tick
+        length = Fraction(stream['duration'])
+        frames = json.loads(run(['ffprobe', '-v', 'error', *inp, '-select_streams', 'v:0',
+                                 '-show_frames', '-show_entries', 'frame=pts', '-of', 'json']))['frames']
+        points = [frame['pts'] for frame in frames]
+        if (period < 1 or not 2 <= len(points) <= 1810
+                or any(type(point) is not int for point in points)
+                or abs(Fraction(len(points), 30) - length) > Fraction(1, 30) + Fraction(1, 1000000)):
+            raise ValueError('invalid decoded frame count or timestamps')
+        for i, point in enumerate(points):
+            if abs(point - points[0] - i * period) >= 1:
+                raise ValueError('off-grid decoded timestamp')
+            if i and not math.floor(period) <= point - points[i - 1] <= math.ceil(period):
+                raise ValueError('irregular decoded frame interval')
+    except (KeyError, TypeError, ValueError, ZeroDivisionError, OverflowError) as exc:
+        raise ValueError('decoded frame cadence does not match 30 fps playback lock') from exc
+    return len(points)
 
 
 def check(path, expected_seconds):
@@ -94,6 +118,7 @@ def check(path, expected_seconds):
         raise ValueError('valid moov before mdat required')
     common = ['ffmpeg', '-nostdin', '-v', 'error', '-xerror']
     run([*common, *inp, '-map', '0:v:0', '-map', '0:a:0', '-f', 'null', '-'])
+    decoded_frame_count = decoded_cadence(inp, v)
     samples = []
     for fraction in (0.1, 0.5, 0.9):
         frame = run([*common, *inp, '-ss', str(duration*fraction), '-map', '0:v:0',
@@ -106,6 +131,7 @@ def check(path, expected_seconds):
         raise ValueError('source changed during check')
     return {'decision': 'TECHNICAL_SAMPLE_PASS_ONLY', 'sha256': before,
             'duration_seconds': duration, 'samples': samples, 'reported_track_coverage': coverage,
+            'decoded_frame_count': decoded_frame_count,
             'human_playback_verified': False, 'authentic_capture_verified': False,
             'privacy_reviewed': False, 'ready_to_publish': False}
 
