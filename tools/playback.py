@@ -79,6 +79,17 @@ def check(path, expected_seconds):
     duration = float(p['format']['duration'])
     if not math.isfinite(duration) or abs(duration - expected_seconds) > 0.15:
         raise ValueError('unexpected review duration')
+    coverage = {}
+    for label, stream in (('video', v), ('audio', a)):
+        try:
+            start = float(stream['start_time'])
+            length = float(stream['duration'])
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f'{label} track coverage unavailable') from exc
+        if (not math.isfinite(start) or not math.isfinite(length) or length <= 0
+                or abs(start) > 0.15 or abs(start + length - duration) > 0.15):
+            raise ValueError(f'{label} track coverage does not match review duration')
+        coverage[label] = {'start_seconds': start, 'duration_seconds': length}
     if not faststart(path):
         raise ValueError('valid moov before mdat required')
     common = ['ffmpeg', '-nostdin', '-v', 'error', '-xerror']
@@ -94,7 +105,7 @@ def check(path, expected_seconds):
     if digest(path) != before:
         raise ValueError('source changed during check')
     return {'decision': 'TECHNICAL_SAMPLE_PASS_ONLY', 'sha256': before,
-            'duration_seconds': duration, 'samples': samples,
+            'duration_seconds': duration, 'samples': samples, 'reported_track_coverage': coverage,
             'human_playback_verified': False, 'authentic_capture_verified': False,
             'privacy_reviewed': False, 'ready_to_publish': False}
 
