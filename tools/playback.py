@@ -109,6 +109,10 @@ def check(path, expected_seconds):
     inp = ['-protocol_whitelist', 'file,pipe', '-f', 'mov', '-i', str(path)]
     p = json.loads(run(['ffprobe', '-v', 'error', *inp, '-show_streams',
                         '-show_format', '-of', 'json']))
+    major_brand = p['format'].get('tags', {}).get('major_brand')
+    if major_brand not in {'isom', 'iso2', 'iso3', 'iso4', 'iso5', 'iso6', 'iso7',
+                           'iso8', 'iso9', 'mp41', 'mp42', 'avc1'}:
+        raise ValueError('unsupported or missing MP4 container brand')
     streams = p['streams']
     videos = [s for s in streams if s.get('codec_type') == 'video']
     audios = [s for s in streams if s.get('codec_type') == 'audio']
@@ -156,7 +160,7 @@ def check(path, expected_seconds):
     if digest(path) != before:
         raise ValueError('source changed during check')
     return {'decision': 'TECHNICAL_SAMPLE_PASS_ONLY', 'sha256': before,
-            'duration_seconds': duration, 'samples': samples, 'reported_track_coverage': coverage,
+            'duration_seconds': duration, 'container_major_brand': major_brand, 'samples': samples, 'reported_track_coverage': coverage,
             'decoded_frame_count': decoded_frame_count,
             'decoded_audio_frame_count': decoded_audio_frame_count,
             'human_playback_verified': False, 'authentic_capture_verified': False,
