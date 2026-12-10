@@ -12,7 +12,7 @@ import stat
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-VERSION = "1.1"
+VERSION = "1.2"
 MAX_BYTES = 1_048_576
 MAX_NODES = 2048
 MAX_DEPTH = 32
@@ -73,6 +73,40 @@ def coordinate_list(value: str) -> list[float]:
     return numbers(value)
 
 
+def path_coordinates(value: str) -> list[float]:
+    # Conservative subset: explicit numeric separators, command boundaries,
+    # complete parameter groups and literal arc flags. Not a renderer.
+    groups = re.split(r"([MmZzLlHhVvCcSsQqTtAa])", value.strip(" \t\r\n"))
+    if groups[0] or len(groups) < 3 or groups[1] not in {"M", "m"}:
+        reject("path must start with moveto")
+    if (len(groups) - 1) // 2 > 8192:
+        reject("too many path commands")
+    arities = {"M": 2, "L": 2, "H": 1, "V": 1, "C": 6,
+               "S": 4, "Q": 4, "T": 2, "A": 7}
+    result = []
+    for command, arguments in zip(groups[1::2], groups[2::2]):
+        command = command.upper()
+        arguments = arguments.strip(" \t\r\n")
+        if command == "Z":
+            if arguments:
+                reject("closepath takes no parameters")
+            continue
+        values = coordinate_list(arguments)
+        arity = arities[command]
+        if len(values) % arity:
+            reject("incomplete path command parameters")
+        if command == "A":
+            tokens = POINT_SEPARATOR.split(arguments)
+            for i in range(0, len(values), arity):
+                if (values[i] < 0 or values[i + 1] < 0 or
+                        tokens[i + 3] not in {"0", "1"} or tokens[i + 4] not in {"0", "1"}):
+                    reject("invalid arc radii or flags")
+        result.extend(values)
+        if len(result) > 8192:
+            reject("geometry too complex")
+    return result
+
+
 def attribute(name: str, value: str):
     if not value or len(value) > MAX_ATTRIBUTE:
         reject("attribute size bound")
@@ -92,7 +126,7 @@ def attribute(name: str, value: str):
         if name == "d":
             if not PATH_CHARS.fullmatch(value):
                 reject("unsupported geometry syntax")
-            values = numbers(value)
+            values = path_coordinates(value)
         else:
             values = coordinate_list(value)
         if len(values) > 8192:
