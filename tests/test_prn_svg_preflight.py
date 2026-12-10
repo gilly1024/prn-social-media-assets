@@ -79,3 +79,18 @@ class SVGPreflight(unittest.TestCase):
             self.check(svg('<rect/>', f'viewBox="{valid}"'))
         for valid in ('0,0 20,20', ' -1.5 +2 3.2e1,2.4E+1 ', '0 , 0 , 20 , 20'):
             self.check(svg(f'<polyline points="{valid}"/>'))
+
+    def test_path_command_groups(self):
+        for malformed in ('1 2', 'L 1 2', 'M 1', 'M 1 2 L 3', 'M 1 2 L',
+                          'M 1 2 Z 3', 'M 1 2 L 3 4e', 'M 1 2 L 3,,4',
+                          'M 1 2 C 1 2 3 4', 'M 1 2 A 3 4 0 2 0 5 6',
+                          'M 1 2 A -3 4 0 1 0 5 6', 'M 1 2 A 3 4 0 1.0 0 5 6',
+                          'M 1 2 Z' + 'Z'*8192):
+            with self.subTest(path=malformed[:80]), self.assertRaises(ValueError):
+                self.check(svg(f'<path d="{malformed}"/>'))
+        for valid in ('M0,0L20,20Z', 'm -1.5 +2 3 4 h 5 v -6 z',
+                      'M 1 2 C 1 2 3 4 5 6 S 7 8 9 10 Q 1 2 3 4 T 5 6',
+                      'M 0 0 A 3 4 0 1 0 5 6 3 4 0 0 1 7 8',
+                      'M 1e-3 2E+1 L 3 4 M 5 6 Z'):
+            with self.subTest(path=valid):
+                self.check(svg(f'<path d="{valid}"/>'))
