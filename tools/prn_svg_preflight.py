@@ -12,7 +12,7 @@ import stat
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-VERSION = "1.0"
+VERSION = "1.1"
 MAX_BYTES = 1_048_576
 MAX_NODES = 2048
 MAX_DEPTH = 32
@@ -37,7 +37,7 @@ PAINT = {"fill", "stroke", "stroke-width", "opacity", "fill-opacity",
 NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 COLOR = re.compile(r"(?:#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|[A-Za-z]{1,24})")
 PATH_CHARS = re.compile(r"[MmZzLlHhVvCcSsQqTtAaEe0-9.,+ \t\r\n-]+")
-POINT_CHARS = re.compile(r"[Ee0-9.,+ \t\r\n-]+")
+POINT_SEPARATOR = re.compile(r"[ \t\r\n]*,[ \t\r\n]*|[ \t\r\n]+")
 DECL = re.compile(r'^<\?xml\s+version=["\x27]1\.0["\x27](?:\s+encoding=["\x27](?:UTF-8|utf-8)["\x27])?\s*\?>')
 
 
@@ -66,6 +66,13 @@ def single(value: str, *, limit=100_000) -> float:
     return numbers(value, limit=limit)[0]
 
 
+def coordinate_list(value: str) -> list[float]:
+    tokens = POINT_SEPARATOR.split(value.strip(" \t\r\n"))
+    if not all(NUMBER.fullmatch(token) for token in tokens):
+        reject("complete comma/space-separated coordinates required")
+    return numbers(value)
+
+
 def attribute(name: str, value: str):
     if not value or len(value) > MAX_ATTRIBUTE:
         reject("attribute size bound")
@@ -82,18 +89,18 @@ def attribute(name: str, value: str):
         if not 0 <= single(value, limit=1) <= 1:
             reject("opacity outside range")
     elif name in {"d", "points"}:
-        alphabet = PATH_CHARS if name == "d" else POINT_CHARS
-        if not alphabet.fullmatch(value):
-            reject("unsupported geometry syntax")
-        values = numbers(value)
+        if name == "d":
+            if not PATH_CHARS.fullmatch(value):
+                reject("unsupported geometry syntax")
+            values = numbers(value)
+        else:
+            values = coordinate_list(value)
         if len(values) > 8192:
             reject("geometry too complex")
         if name == "points" and len(values) % 2:
             reject("unpaired point coordinates")
     elif name == "viewBox":
-        if not POINT_CHARS.fullmatch(value):
-            reject("unsupported viewBox syntax")
-        v = numbers(value)
+        v = coordinate_list(value)
         if len(v) != 4 or not (0 < v[2] <= MAX_CANVAS and 0 < v[3] <= MAX_CANVAS):
             reject("viewBox outside bounded canvas")
     else:
