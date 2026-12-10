@@ -96,6 +96,17 @@ def decoded_audio_continuity(inp, stream):
     return len(frames)
 
 
+def audio_bitrate_advisory(stream):
+    """Report FFprobe's stream bitrate, not the requested encoder setting."""
+    raw = stream.get('bit_rate')
+    if not isinstance(raw, str) or not 1 <= len(raw) <= 12 or not raw.isascii() or not raw.isdecimal():
+        return None, 'unavailable'
+    value = int(raw)
+    if value <= 0:
+        return None, 'unavailable'
+    return value, 'within_nominal_range' if 128000 <= value <= 160000 else 'outside_nominal_range'
+
+
 def check(path, expected_seconds):
     path = Path(path)
     if path.is_symlink() or not path.is_file() or path.suffix.lower() != '.mp4':
@@ -129,6 +140,7 @@ def check(path, expected_seconds):
         raise ValueError('rotation/display transform not permitted')
     if a.get('codec_name') != 'aac' or a.get('profile') != 'LC' or a.get('channels') != 2:
         raise ValueError('AAC-LC stereo required')
+    audio_bitrate, bitrate_status = audio_bitrate_advisory(a)
     duration = float(p['format']['duration'])
     if not math.isfinite(duration) or abs(duration - expected_seconds) > 0.15:
         raise ValueError('unexpected review duration')
@@ -163,6 +175,8 @@ def check(path, expected_seconds):
             'duration_seconds': duration, 'container_major_brand': major_brand, 'samples': samples, 'reported_track_coverage': coverage,
             'decoded_frame_count': decoded_frame_count,
             'decoded_audio_frame_count': decoded_audio_frame_count,
+            'reported_audio_bitrate_bps': audio_bitrate,
+            'audio_bitrate_target_status': bitrate_status,
             'human_playback_verified': False, 'authentic_capture_verified': False,
             'privacy_reviewed': False, 'ready_to_publish': False}
 
