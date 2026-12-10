@@ -94,3 +94,17 @@ class SVGPreflight(unittest.TestCase):
                       'M 1e-3 2E+1 L 3 4 M 5 6 Z'):
             with self.subTest(path=valid):
                 self.check(svg(f'<path d="{valid}"/>'))
+
+    def test_shapes_reject_drawable_children(self):
+        for shape in ('path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon'):
+            for child in ('<circle r="5"/>', '<g><rect/></g>'):
+                with self.subTest(shape=shape, child=child), self.assertRaisesRegex(ValueError, 'shape children'):
+                    self.check(svg(f'<{shape}>{child}</{shape}>'))
+
+    def test_shapes_allow_descriptive_metadata_and_groups(self):
+        for shape in ('path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon'):
+            with self.subTest(shape=shape):
+                result = self.check(svg(f'<g><g><{shape}><title>Label</title><desc>Illustration</desc></{shape}></g></g>'))
+                self.assertEqual(result['version'], '1.3')
+                self.assertFalse(result['ready_to_publish'])
+                self.assertFalse(result['render_tested'])
