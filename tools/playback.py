@@ -71,6 +71,31 @@ def decoded_cadence(inp, stream):
     return len(points)
 
 
+def decoded_audio_continuity(inp, stream):
+    """Reject missing or overlapping decoded audio intervals, not encoded silence."""
+    try:
+        tick = Fraction(stream['time_base'])
+        rate = int(stream['sample_rate'])
+        if tick <= 0 or rate <= 0:
+            raise ValueError('invalid audio time base or sample rate')
+        frames = json.loads(run(['ffprobe', '-v', 'error', *inp, '-select_streams', 'a:0',
+                                 '-show_frames', '-show_entries', 'frame=pts,nb_samples',
+                                 '-of', 'json']))['frames']
+        if not 2 <= len(frames) <= 10000:
+            raise ValueError('invalid decoded audio frame count')
+        previous_end = None
+        for frame in frames:
+            point, samples = frame['pts'], frame['nb_samples']
+            if type(point) is not int or type(samples) is not int or samples <= 0:
+                raise ValueError('invalid decoded audio frame')
+            if previous_end is not None and abs(point - previous_end) > 1:
+                raise ValueError('gap or overlap in decoded audio timestamps')
+            previous_end = point + Fraction(samples, rate) / tick
+    except (KeyError, TypeError, ValueError, ZeroDivisionError, OverflowError) as exc:
+        raise ValueError('decoded audio continuity does not match playback lock') from exc
+    return len(frames)
+
+
 def check(path, expected_seconds):
     path = Path(path)
     if path.is_symlink() or not path.is_file() or path.suffix.lower() != '.mp4':
@@ -119,6 +144,7 @@ def check(path, expected_seconds):
     common = ['ffmpeg', '-nostdin', '-v', 'error', '-xerror']
     run([*common, *inp, '-map', '0:v:0', '-map', '0:a:0', '-f', 'null', '-'])
     decoded_frame_count = decoded_cadence(inp, v)
+    decoded_audio_frame_count = decoded_audio_continuity(inp, a)
     samples = []
     for fraction in (0.1, 0.5, 0.9):
         frame = run([*common, *inp, '-ss', str(duration*fraction), '-map', '0:v:0',
@@ -132,6 +158,7 @@ def check(path, expected_seconds):
     return {'decision': 'TECHNICAL_SAMPLE_PASS_ONLY', 'sha256': before,
             'duration_seconds': duration, 'samples': samples, 'reported_track_coverage': coverage,
             'decoded_frame_count': decoded_frame_count,
+            'decoded_audio_frame_count': decoded_audio_frame_count,
             'human_playback_verified': False, 'authentic_capture_verified': False,
             'privacy_reviewed': False, 'ready_to_publish': False}
 
