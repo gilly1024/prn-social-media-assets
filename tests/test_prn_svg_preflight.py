@@ -65,3 +65,17 @@ class SVGPreflight(unittest.TestCase):
                 read_bounded(link,root)
             self.check(read_bounded(p,root))
             self.assertEqual(p.read_bytes(),raw)
+
+    def test_coordinate_lists_require_complete_tokens(self):
+        for malformed in ('0 0 320 240e', '0 0 320 240+', '0,,0,320,240',
+                          '0 0 320 240,', ',0 0 320 240', '0 0 32.0.0 240'):
+            with self.subTest(viewbox=malformed), self.assertRaises(ValueError):
+                self.check(svg('<rect/>', f'viewBox="{malformed}"'))
+        for malformed in ('0,0 20,20e', '0,,0 20,20', '0,0 20,20,', ',0 0 20 20',
+                          '0 0 20 20-', '0 0 20.0.0 20'):
+            with self.subTest(points=malformed), self.assertRaises(ValueError):
+                self.check(svg(f'<polyline points="{malformed}"/>'))
+        for valid in ('0 0 320 240', '-1.5,+2 3.2e2,2.4E+2', ' 0 , 0 , 320 , 240 '):
+            self.check(svg('<rect/>', f'viewBox="{valid}"'))
+        for valid in ('0,0 20,20', ' -1.5 +2 3.2e1,2.4E+1 ', '0 , 0 , 20 , 20'):
+            self.check(svg(f'<polyline points="{valid}"/>'))
