@@ -12,7 +12,7 @@ import stat
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-VERSION = "1.2"
+VERSION = "1.3"
 MAX_BYTES = 1_048_576
 MAX_NODES = 2048
 MAX_DEPTH = 32
@@ -179,6 +179,8 @@ def validate(raw: bytes, *, rights_cleared: bool) -> dict:
         tag = node.tag[len(NS):]
         if tag not in SHAPES or (tag == "svg" and node is not root):
             reject("unsupported SVG element")
+        if tag not in {"svg", "g", "title", "desc"} and any(child.tag not in {NS + "title", NS + "desc"} for child in node):
+            reject("shape children must be descriptive metadata only")
         allowed = SHAPES[tag] | (PAINT if tag not in {"title", "desc"} else set())
         for name, value in node.attrib.items():
             if name not in allowed:
