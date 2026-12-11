@@ -12,7 +12,7 @@ import stat
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-VERSION = "1.4"
+VERSION = "1.5"
 MAX_BYTES = 1_048_576
 MAX_NODES = 2048
 MAX_DEPTH = 32
@@ -160,7 +160,9 @@ def validate(raw: bytes, *, rights_cleared: bool) -> dict:
     if "<!" in body or "<?" in body:
         reject("DTD, entity declarations and processing instructions forbidden")
     try:
-        root = ET.fromstring(body)
+        # Screen the declaration separately, but parse the original decoded text
+        # so malformed XML declarations cannot be silently stripped and accepted.
+        root = ET.fromstring(text)
     except ET.ParseError as exc:
         raise ValueError("invalid XML") from exc
     if root.tag != NS + "svg":
