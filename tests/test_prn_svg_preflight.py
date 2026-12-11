@@ -105,6 +105,34 @@ class SVGPreflight(unittest.TestCase):
         for shape in ('path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon'):
             with self.subTest(shape=shape):
                 result = self.check(svg(f'<g><g><{shape}><title>Label</title><desc>Illustration</desc></{shape}></g></g>'))
-                self.assertEqual(result['version'], '1.3')
+                self.assertEqual(result['version'], '1.4')
                 self.assertFalse(result['ready_to_publish'])
                 self.assertFalse(result['render_tested'])
+
+    def test_utf8_gate_precedes_xml_parser(self):
+        plain = svg('<title>Illustration</title>')
+        inputs = (plain, b'<!DOCTYPE svg [<!ENTITY label "fictional">]>'+svg('<title>&label;</title>'),
+                  b'<?test benign?>'+plain)
+        for encoding in ('utf-16-le', 'utf-16-be'):
+            for raw in inputs:
+                with self.subTest(encoding=encoding, prefix=raw[:20]), self.assertRaisesRegex(ValueError, 'UTF-8 SVG required'):
+                    self.check(raw.decode('ascii').encode(encoding))
+        self.check(b'\xef\xbb\xbf'+svg('<title>Illustration café</title>'))
+        self.check(svg('<title>Illustration café</title>'))
+
+    def test_utf8_gate_actual_cli(self):
+        import json
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root/'illustration.svg'
+            for raw, expected in ((svg('<rect/>').decode('ascii').encode('utf-16-le'), 2),
+                                  (b'\xef\xbb\xbf'+svg('<title>Café</title>'), 0)):
+                with self.subTest(expected=expected):
+                    path.write_bytes(raw)
+                    result = subprocess.run([sys.executable, 'tools/prn_svg_preflight.py', '--workspace', str(root),
+                                             '--svg', str(path), '--rights-cleared'], capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, expected)
+                    self.assertFalse(json.loads(result.stdout)['ready_to_publish'])
+                    self.assertEqual(path.read_bytes(), raw)

@@ -12,7 +12,7 @@ import stat
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-VERSION = "1.3"
+VERSION = "1.4"
 MAX_BYTES = 1_048_576
 MAX_NODES = 2048
 MAX_DEPTH = 32
@@ -153,6 +153,9 @@ def validate(raw: bytes, *, rights_cleared: bool) -> dict:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise ValueError("UTF-8 SVG required") from exc
+    # Reject NUL before XML parsing so encoding autodetection cannot bypass the UTF-8 gate.
+    if "\x00" in text:
+        reject("UTF-8 SVG required; NUL bytes forbidden")
     body = DECL.sub("", text, count=1)
     if "<!" in body or "<?" in body:
         reject("DTD, entity declarations and processing instructions forbidden")
