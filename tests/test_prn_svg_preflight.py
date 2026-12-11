@@ -105,7 +105,7 @@ class SVGPreflight(unittest.TestCase):
         for shape in ('path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon'):
             with self.subTest(shape=shape):
                 result = self.check(svg(f'<g><g><{shape}><title>Label</title><desc>Illustration</desc></{shape}></g></g>'))
-                self.assertEqual(result['version'], '1.4')
+                self.assertEqual(result['version'], '1.5')
                 self.assertFalse(result['ready_to_publish'])
                 self.assertFalse(result['render_tested'])
 
