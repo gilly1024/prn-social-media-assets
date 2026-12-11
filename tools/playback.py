@@ -83,14 +83,22 @@ def decoded_audio_continuity(inp, stream):
                                  '-of', 'json']))['frames']
         if not 2 <= len(frames) <= 10000:
             raise ValueError('invalid decoded audio frame count')
+        start = Fraction(stream['start_time'])
+        duration = Fraction(stream['duration'])
+        # AAC-LC may decode one padded frame at the edit boundary.
+        tolerance = Fraction(1024, rate) + tick + Fraction(1, 1000000)
         previous_end = None
         for frame in frames:
             point, samples = frame['pts'], frame['nb_samples']
             if type(point) is not int or type(samples) is not int or samples <= 0:
                 raise ValueError('invalid decoded audio frame')
+            if previous_end is None and abs(point * tick - start) > tolerance:
+                raise ValueError('decoded audio start does not match track coverage')
             if previous_end is not None and abs(point - previous_end) > 1:
                 raise ValueError('gap or overlap in decoded audio timestamps')
             previous_end = point + Fraction(samples, rate) / tick
+        if duration <= 0 or abs(previous_end * tick - (start + duration)) > tolerance:
+            raise ValueError('decoded audio end does not match track coverage')
     except (KeyError, TypeError, ValueError, ZeroDivisionError, OverflowError) as exc:
         raise ValueError('decoded audio continuity does not match playback lock') from exc
     return len(frames)
