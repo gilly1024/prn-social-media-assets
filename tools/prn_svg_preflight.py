@@ -12,7 +12,7 @@ import stat
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-VERSION = "1.5"
+VERSION = "1.6"
 MAX_BYTES = 1_048_576
 MAX_NODES = 2048
 MAX_DEPTH = 32
@@ -206,20 +206,44 @@ def validate(raw: bytes, *, rights_cleared: bool) -> dict:
 
 
 def read_bounded(path: Path, workspace: Path) -> bytes:
-    """Use an exclusively owned workspace; this is not a hostile-host sandbox."""
-    root = workspace.expanduser().resolve(strict=True)
-    path = path.expanduser()
-    if path.is_symlink() or not path.resolve(strict=True).is_relative_to(root):
+    """Read beneath the chosen workspace; not a hostile-host sandbox."""
+    chosen = workspace.expanduser().absolute()
+    root = chosen.resolve(strict=True)
+    path = path.expanduser().absolute()
+    if path.is_relative_to(chosen):
+        relative = path.relative_to(chosen)
+    elif path.is_relative_to(root):
+        relative = path.relative_to(root)
+    else:
         reject("SVG must be inside authorised workspace, no linked source")
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    if not relative.parts or ".." in relative.parts:
+        reject("SVG must use a direct workspace-relative path")
+    # Pin the chosen directory and open every descendant relative to its parent
+    # descriptor. Resolving a child path and reopening it by name would follow
+    # an intervening directory symlink (including a symlink swapped in later).
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    directory = os.open(root, directory_flags)
     try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or not 0 < st.st_size <= MAX_BYTES:
-            reject("regular bounded source required")
-        with os.fdopen(fd, "rb", closefd=False) as stream:
-            return stream.read(MAX_BYTES + 1)
+        try:
+            for part in relative.parts[:-1]:
+                child = os.open(part, directory_flags, dir_fd=directory)
+                os.close(directory)
+                directory = child
+            fd = os.open(relative.parts[-1], os.O_RDONLY | os.O_NOFOLLOW |
+                         os.O_NONBLOCK, dir_fd=directory)
+        except OSError as exc:
+            raise ValueError("SVG must be a direct, readable workspace file") from exc
+        try:
+            st = os.fstat(fd)
+            if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or
+                    not 0 < st.st_size <= MAX_BYTES):
+                reject("regular bounded unlinked source required")
+            with os.fdopen(fd, "rb", closefd=False) as stream:
+                return stream.read(MAX_BYTES + 1)
+        finally:
+            os.close(fd)
     finally:
-        os.close(fd)
+        os.close(directory)
 
 
 def main(argv=None):
