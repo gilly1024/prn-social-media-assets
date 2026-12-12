@@ -12,7 +12,7 @@ import stat
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-VERSION = "1.6"
+VERSION = "1.6.1"
 MAX_BYTES = 1_048_576
 MAX_NODES = 2048
 MAX_DEPTH = 32
@@ -253,6 +253,8 @@ def main(argv=None):
     p.add_argument("--rights-cleared", action="store_true")
     a = p.parse_args(argv)
     try:
+        if not a.rights_cleared:
+            raise PermissionError("explicit source/illustration rights required")
         result = validate(read_bounded(a.svg, a.workspace), rights_cleared=a.rights_cleared)
     except (OSError, ValueError, PermissionError) as exc:
         print(json.dumps({"decision": "REJECT", "reason": str(exc), "ready_to_publish": False}))
