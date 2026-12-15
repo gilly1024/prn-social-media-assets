@@ -91,3 +91,27 @@ authenticated GitHub Contents API and fetched back unauthenticated as byte-ident
 anti-XSS behaviour. The bytes are correct and the file is a valid MP4; any consumer that
 insists on a `video/*` content-type header must sniff the file body instead. Confirm Postiz
 has accepted the real asset before publishing.
+
+## Optional illustrated motion proof v1.0 (AI-035 and AI-036)
+
+In a disposable, resource-limited, network-disabled POSIX environment with Python 3.11+,
+Inkscape, FFmpeg (libx264 and AAC) and FFprobe, use a private, exclusively owned local
+folder supporting hard links. Use only trusted, rights-cleared illustrations with explicit
+9:16 width and height matching the [geometry rules](tools/PRN_SVG_PREFLIGHT.md).
+The two flags are declarations. The command does not create a sandbox or grant rights.
+
+```sh
+python3 tools/illustration_review.py --workspace /private/proof --svg /private/proof/art.svg --rights-cleared --isolated-offline
+PYTHONPATH=tools python3 -B -m unittest discover -s tests -p 'test_illustration_review.py' -v
+```
+
+The existing 1.6.1 preflight checks the bytes sent to Inkscape. The command adds a
+gentle push-in over black and runs the existing playback checker before placing
+`illustration-review.mp4` in the folder without overwriting. Keep the printed JSON
+with the source, render and clip hashes. The internal proof is three seconds long,
+720×1280, 90 frames with silent stereo AAC (low bitrate advisory expected).
+Compare the actual artwork, framing and motion manually. No model, provider fee,
+upload, publication or automatic invocation. Skip the command to disable it.
+This does not qualify Unlimited-SVG or FLUX, prove authentic app capture or
+replace a final creative, rights, privacy or audio review. Never substitute an
+illustration for real evidence, a venue, product, official logo or app screen.

@@ -15,8 +15,9 @@ class PlaybackCadenceTests(unittest.TestCase):
             for irregular in (False, True):
                 with self.subTest(irregular=irregular):
                     path = Path(tmp) / f'{irregular}.mp4'
-                    timing = ['-vf', r'settb=1/30000,setpts=PTS+if(eq(N\,210)\,500\,if(eq(N\,239)\,1000\,0))',
-                              '-fps_mode', 'passthrough', '-enc_time_base', '1:30000'] if irregular else []
+                    timing = ['-vf', r'settb=1/30000,setpts=PTS+if(eq(N\,210)\,500\,0)',
+                              '-fps_mode', 'passthrough', '-enc_time_base', '1:30000',
+                              '-bsf:v', 'setts=duration=1000'] if irregular else []
                     subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi',
                                     '-i', 'color=blue:s=720x1280:r=30:d=8', '-f', 'lavfi',
                                     '-i', 'sine=frequency=440:duration=8', *timing,
